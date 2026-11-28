@@ -34,6 +34,8 @@ private struct ContentView: View {
             dialHero
                 .padding(.top, 2)
 
+            statusExplainBlock
+
             if controller.passwordlessReady == false {
                 setupButton
             }
@@ -156,26 +158,26 @@ private struct ContentView: View {
 
             VStack(spacing: 5) {
                 if controller.isActive, let endDate = controller.endDate {
-                    Image(systemName: "bolt.shield.fill")
-                        .font(.system(size: 16, weight: .semibold))
+                    Text("合盖不休眠")
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(accentEmerald)
 
                     Text(controller.countdownDigits)
-                        .font(.system(size: 27, weight: .medium, design: .rounded).monospacedDigit())
+                        .font(.system(size: 28, weight: .medium, design: .rounded).monospacedDigit())
                         .foregroundStyle(.primary)
 
-                    Text("\(endDate.formatted(date: .omitted, time: .shortened)) 自动恢复")
+                    Text("\(endDate.formatted(date: .omitted, time: .shortened)) 到期")
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 } else if controller.isSleepDisabled {
                     Image(systemName: "lock.laptopcomputer")
-                        .font(.system(size: 20))
+                        .font(.system(size: 19))
                         .foregroundStyle(accentEmerald)
 
-                    Text("保持运行中")
+                    Text("合盖不休眠")
                         .font(.system(size: 18, weight: .semibold, design: .rounded))
 
-                    Text("合盖休眠已暂停")
+                    Text("未设定自动结束时间")
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 } else {
@@ -187,14 +189,53 @@ private struct ContentView: View {
                         .font(.system(size: 24, weight: .medium, design: .rounded).monospacedDigit())
                         .foregroundStyle(.primary)
 
-                    Text("合盖正常休眠")
+                    Text("当前合盖会休眠")
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
             }
             .padding(.horizontal, 12)
         }
-        .frame(width: 152, height: 152)
+        .frame(width: 154, height: 154)
+    }
+
+    @ViewBuilder
+    private var statusExplainBlock: some View {
+        if controller.isActive {
+            VStack(spacing: 4) {
+                Text("这段时间内合盖，电脑不会休眠")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
+
+                Text("时间结束后，合盖会自动恢复休眠")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+            .multilineTextAlignment(.center)
+            .padding(.vertical, 2)
+        } else if controller.isSleepDisabled {
+            VStack(spacing: 4) {
+                Text("当前合盖不会休眠")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
+
+                Text("点击下方按钮即可恢复正常合盖休眠")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+            .multilineTextAlignment(.center)
+            .padding(.vertical, 2)
+        } else if controller.didJustExpire {
+            Text("计时已结束，现在合盖会自动休眠")
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(accentEmerald)
+                .multilineTextAlignment(.center)
+        } else {
+            Text("开启后合盖不休眠，时间一到自动恢复休眠")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
     }
 
     // MARK: - Duration Pills
@@ -308,7 +349,7 @@ private struct ContentView: View {
                             ProgressView()
                                 .controlSize(.small)
                         }
-                        Text("恢复合盖休眠")
+                        Text("结束并恢复合盖休眠")
                             .font(.system(size: 13.5, weight: .medium))
                     }
                     .foregroundStyle(.primary)
@@ -335,7 +376,7 @@ private struct ContentView: View {
                             Image(systemName: "touchid")
                                 .font(.system(size: 14, weight: .medium))
                         }
-                        Text(controller.requiresTouchIDNow ? "Touch ID 开启" : "开启合盖运行")
+                        Text(controller.requiresTouchIDNow ? "Touch ID 开启合盖不休眠" : "开启合盖不休眠")
                             .font(.system(size: 13.5, weight: .semibold))
                     }
                     .foregroundStyle(.white)
@@ -446,6 +487,7 @@ private final class SleepController: ObservableObject {
     @Published var errorMessage: String?
     @Published private(set) var passwordlessReady: Bool?
     @Published private(set) var authValidUntil: Date?
+    @Published private(set) var didJustExpire = false
 
     @Published var authPolicy: AuthPolicy {
         didSet {
@@ -519,6 +561,7 @@ private final class SleepController: ObservableObject {
 
         isWorking = true
         errorMessage = nil
+        didJustExpire = false
 
         Task {
             let seconds = max(1, Int(duration))
@@ -563,6 +606,7 @@ private final class SleepController: ObservableObject {
     func stop() {
         isWorking = true
         errorMessage = nil
+        didJustExpire = false
 
         Task {
             do {
@@ -618,6 +662,7 @@ private final class SleepController: ObservableObject {
     func installPasswordless() {
         isWorking = true
         errorMessage = nil
+        didJustExpire = false
 
         Task {
             do {
@@ -655,6 +700,7 @@ private final class SleepController: ObservableObject {
                 }
                 if let endDate = self.endDate {
                     if endDate <= Date() {
+                        self.didJustExpire = true
                         self.refreshPowerState(probe: false)
                     } else {
                         self.objectWillChange.send()
