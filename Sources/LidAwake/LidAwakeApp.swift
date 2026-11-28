@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import LocalAuthentication
 import SwiftUI
 
 @main
@@ -10,8 +11,9 @@ struct LidAwakeApp: App {
         WindowGroup {
             ContentView()
                 .environmentObject(controller)
-                .frame(minWidth: 430)
+                .frame(width: 316)
         }
+        .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentSize)
     }
 }
@@ -19,187 +21,404 @@ struct LidAwakeApp: App {
 private struct ContentView: View {
     @EnvironmentObject private var controller: SleepController
     @State private var durationChoice = DurationChoice.hours(2)
-    @State private var customHours = ""
+    @State private var customUnit = CustomUnit.minutes
+    @State private var customMinutes = "30"
+    @State private var customHours = "3"
+
+    private let accentEmerald = Color(red: 0.07, green: 0.72, blue: 0.42)
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text("别睡")
-                    .font(.title2.bold())
-                Text("在指定时间内阻止 MacBook 因合盖进入睡眠。")
-                    .foregroundStyle(.secondary)
-            }
+        VStack(spacing: 18) {
+            topBar
 
-            statusCard
+            dialHero
+                .padding(.top, 2)
 
             if controller.passwordlessReady == false {
-                passwordlessBanner
+                setupButton
             }
 
-            if !controller.isActive {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("持续时间")
-                        .font(.headline)
+            if !controller.isSleepDisabled {
+                durationSelector
+            }
 
-                    Picker("持续时间", selection: $durationChoice) {
-                        Text("1 小时").tag(DurationChoice.hours(1))
-                        Text("2 小时").tag(DurationChoice.hours(2))
-                        Text("4 小时").tag(DurationChoice.hours(4))
-                        Text("8 小时").tag(DurationChoice.hours(8))
-                        Text("自定义").tag(DurationChoice.custom)
-                    }
-                    .pickerStyle(.segmented)
+            primaryActionButton
 
-                    if durationChoice == .custom {
-                        HStack(spacing: 8) {
-                            TextField("例如 3.5", text: $customHours)
-                                .textFieldStyle(.roundedBorder)
-                                .frame(width: 120)
-                            Text("小时（最多 24 小时）")
-                                .foregroundStyle(.secondary)
-                        }
+            footerNote
+        }
+        .padding(.horizontal, 22)
+        .padding(.top, 10)
+        .padding(.bottom, 18)
+        .ignoresSafeArea(.container, edges: .top)
+        .animation(.snappy(duration: 0.22), value: controller.isSleepDisabled)
+        .animation(.snappy(duration: 0.18), value: durationChoice)
+        .task {
+            controller.refreshPowerState()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            controller.refreshPowerState()
+        }
+    }
+
+    // MARK: - Top Bar
+
+    private var topBar: some View {
+        HStack {
+            // 为左上角系统红黄绿窗口按钮预留视觉平衡空间
+            Color.clear
+                .frame(width: 58, height: 22)
+
+            Spacer()
+
+            Text("别睡")
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(.secondary)
+
+            Spacer()
+
+            HStack(spacing: 0) {
+                Spacer(minLength: 0)
+                settingsMenu
+            }
+            .frame(width: 58, height: 22)
+        }
+    }
+
+    private var settingsMenu: some View {
+        Menu {
+            Section("启动验证方式") {
+                Button {
+                    controller.authPolicy = .touchIDCached
+                } label: {
+                    if controller.authPolicy == .touchIDCached {
+                        Label("Touch ID（12 小时免重复）", systemImage: "checkmark")
+                    } else {
+                        Text("Touch ID（12 小时免重复）")
                     }
                 }
-            }
 
-            HStack {
-                Button("刷新状态") {
-                    controller.refreshPowerState()
-                }
-                .disabled(controller.isWorking)
-
-                Spacer()
-
-                if controller.isSleepDisabled {
-                    Button("立即恢复合盖休眠", role: .destructive) {
-                        controller.stop()
+                Button {
+                    controller.authPolicy = .none
+                } label: {
+                    if controller.authPolicy == .none {
+                        Label("免验证直接开启", systemImage: "checkmark")
+                    } else {
+                        Text("免验证直接开启")
                     }
-                    .disabled(controller.isWorking)
-                } else {
-                    Button("开始保持运行") {
-                        controller.start(for: selectedDuration)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(controller.isWorking || selectedDuration == nil)
                 }
-            }
-
-            if controller.isWorking {
-                ProgressView("正在应用设置…")
-                    .controlSize(.small)
-            }
-
-            if let errorMessage = controller.errorMessage {
-                Text(errorMessage)
-                    .font(.callout)
-                    .foregroundStyle(.red)
-            }
-
-            if let infoMessage = controller.infoMessage {
-                Text(infoMessage)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
             }
 
             Divider()
 
-            HStack(spacing: 10) {
-                Button("检查更新") {
-                    UpdatePrompt.show()
-                }
-                .disabled(controller.isWorking)
-
-                Spacer()
-
-                Button("退出应用") {
-                    ExitPrompt.request(isProtectionActive: controller.isSleepDisabled)
-                }
-                .disabled(controller.isWorking)
+            Button("刷新电源状态") {
+                controller.refreshPowerState()
             }
 
-            VStack(alignment: .leading, spacing: 5) {
-                Label("建议连接电源，并让电脑放在通风、坚硬的表面上。", systemImage: "powerplug")
-                Label("合盖运行时不要把电脑放进包里，以免过热。", systemImage: "thermometer.medium")
-                Label("到期或点“立即恢复合盖休眠”后，原有的合盖睡眠行为会恢复。", systemImage: "clock.arrow.circlepath")
+            Button("关于与版本…") {
+                UpdatePrompt.show()
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
+
+            Divider()
+
+            Button("退出别睡") {
+                ExitPrompt.request(isProtectionActive: controller.isSleepDisabled)
+            }
+            .keyboardShortcut("q")
+        } label: {
+            Image(systemName: "gearshape")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
         }
-        .padding(24)
-        .task {
-            controller.refreshPowerState()
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+    }
+
+    // MARK: - Center Dial Hero
+
+    private var dialHero: some View {
+        ZStack {
+            Circle()
+                .stroke(Color.primary.opacity(0.07), lineWidth: 5)
+
+            if controller.isSleepDisabled {
+                Circle()
+                    .trim(from: 0, to: controller.progressFraction)
+                    .stroke(
+                        accentEmerald,
+                        style: StrokeStyle(lineWidth: 5, lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(-90))
+                    .animation(.linear(duration: 0.5), value: controller.progressFraction)
+            }
+
+            VStack(spacing: 5) {
+                if controller.isActive, let endDate = controller.endDate {
+                    Image(systemName: "bolt.shield.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(accentEmerald)
+
+                    Text(controller.countdownDigits)
+                        .font(.system(size: 27, weight: .medium, design: .rounded).monospacedDigit())
+                        .foregroundStyle(.primary)
+
+                    Text("\(endDate.formatted(date: .omitted, time: .shortened)) 自动恢复")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                } else if controller.isSleepDisabled {
+                    Image(systemName: "lock.laptopcomputer")
+                        .font(.system(size: 20))
+                        .foregroundStyle(accentEmerald)
+
+                    Text("保持运行中")
+                        .font(.system(size: 18, weight: .semibold, design: .rounded))
+
+                    Text("合盖休眠已暂停")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                } else {
+                    Image(systemName: "moon.zzz")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(.secondary)
+
+                    Text(selectedDurationLabel)
+                        .font(.system(size: 24, weight: .medium, design: .rounded).monospacedDigit())
+                        .foregroundStyle(.primary)
+
+                    Text("合盖正常休眠")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 12)
+        }
+        .frame(width: 152, height: 152)
+    }
+
+    // MARK: - Duration Pills
+
+    private var durationSelector: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 6) {
+                durationPill("1h", choice: .hours(1))
+                durationPill("2h", choice: .hours(2))
+                durationPill("4h", choice: .hours(4))
+                durationPill("8h", choice: .hours(8))
+                durationPill("自定", choice: .custom)
+            }
+
+            if durationChoice == .custom {
+                HStack(spacing: 8) {
+                    TextField(
+                        customUnit == .minutes ? "1–1440" : "0.1–24",
+                        text: customUnit == .minutes ? $customMinutes : $customHours
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    .multilineTextAlignment(.center)
+                    .frame(width: 76)
+                    .font(.system(size: 12.5).monospacedDigit())
+
+                    HStack(spacing: 2) {
+                        unitPill("分钟", unit: .minutes)
+                        unitPill("小时", unit: .hours)
+                    }
+                    .padding(2)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(Color.primary.opacity(0.06))
+                    )
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
         }
     }
+
+    private func unitPill(_ title: String, unit: CustomUnit) -> some View {
+        let isSelected = customUnit == unit
+        return Button {
+            customUnit = unit
+        } label: {
+            Text(title)
+                .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
+                .foregroundStyle(isSelected ? accentEmerald : .secondary)
+                .padding(.horizontal, 10)
+                .frame(height: 22)
+                .background(
+                    RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                        .fill(isSelected ? Color(nsColor: .controlBackgroundColor) : .clear)
+                )
+        }
+        .buttonStyle(.plain)
+        .disabled(controller.isWorking)
+    }
+
+    private func durationPill(_ title: String, choice: DurationChoice) -> some View {
+        let isSelected = durationChoice == choice
+        return Button {
+            durationChoice = choice
+        } label: {
+            Text(title)
+                .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular, design: .rounded))
+                .foregroundStyle(isSelected ? accentEmerald : .primary.opacity(0.78))
+                .frame(maxWidth: .infinity)
+                .frame(height: 28)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(isSelected ? accentEmerald.opacity(0.15) : Color.primary.opacity(0.05))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(isSelected ? accentEmerald.opacity(0.45) : .clear, lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
+        .disabled(controller.isWorking)
+    }
+
+    // MARK: - Primary Action & Setup
+
+    private var setupButton: some View {
+        Button {
+            controller.installPasswordless()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "key.horizontal")
+                Text("首次使用：点击完成一次性授权")
+            }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(.orange)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 7)
+            .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(controller.isWorking)
+    }
+
+    private var primaryActionButton: some View {
+        Group {
+            if controller.isSleepDisabled {
+                Button {
+                    controller.stop()
+                } label: {
+                    HStack(spacing: 6) {
+                        if controller.isWorking {
+                            ProgressView()
+                                .controlSize(.small)
+                        }
+                        Text("恢复合盖休眠")
+                            .font(.system(size: 13.5, weight: .medium))
+                    }
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 38)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Color.primary.opacity(0.08))
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(controller.isWorking)
+            } else {
+                let disabled = controller.isWorking || selectedDuration == nil
+                Button {
+                    controller.start(for: selectedDuration)
+                } label: {
+                    HStack(spacing: 6) {
+                        if controller.isWorking {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(.white)
+                        } else if controller.requiresTouchIDNow {
+                            Image(systemName: "touchid")
+                                .font(.system(size: 14, weight: .medium))
+                        }
+                        Text(controller.requiresTouchIDNow ? "Touch ID 开启" : "开启合盖运行")
+                            .font(.system(size: 13.5, weight: .semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 38)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(disabled ? Color.gray.opacity(0.35) : accentEmerald)
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(disabled)
+            }
+        }
+    }
+
+    private var footerNote: some View {
+        Group {
+            if let errorMessage = controller.errorMessage {
+                Text(errorMessage)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.red)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+            } else {
+                Text("合盖运行请接电源并保持通风，勿放入包内")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+                    .multilineTextAlignment(.center)
+            }
+        }
+    }
+
+    // MARK: - Helpers
 
     private var selectedDuration: TimeInterval? {
         switch durationChoice {
         case let .hours(hours):
             return hours * 60 * 60
         case .custom:
-            guard let hours = Double(customHours), hours > 0, hours <= 24 else {
-                return nil
-            }
-            return hours * 60 * 60
-        }
-    }
-
-    @ViewBuilder
-    private var passwordlessBanner: some View {
-        HStack(alignment: .center, spacing: 10) {
-            Image(systemName: "key.horizontal")
-                .foregroundStyle(.orange)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("尚未启用免密码模式")
-                    .font(.callout.weight(.medium))
-                Text("启用后，开始与恢复操作不再询问管理员密码（仅需一次性授权）。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer(minLength: 0)
-
-            Button("一键启用") {
-                controller.installPasswordless()
-            }
-            .disabled(controller.isWorking)
-        }
-        .padding(12)
-        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-
-    @ViewBuilder
-    private var statusCard: some View {
-        HStack(alignment: .center, spacing: 12) {
-            Image(systemName: controller.isActive ? "lock.fill" : "moon.zzz")
-                .font(.title2)
-                .foregroundStyle(controller.isActive ? .green : .secondary)
-                .frame(width: 28)
-
-            VStack(alignment: .leading, spacing: 3) {
-                if controller.isActive, let endDate = controller.endDate {
-                    Text("合盖睡眠已暂停")
-                        .font(.headline)
-                    Text("将在 \(endDate.formatted(date: .omitted, time: .shortened)) 恢复（剩余 \(controller.remainingText)）")
-                        .foregroundStyle(.secondary)
-                } else if controller.isSleepDisabled {
-                    Text("系统当前已禁止合盖睡眠")
-                        .font(.headline)
-                    Text("这可能由本程序以外的设置启用；可使用“立即恢复合盖休眠”。")
-                        .foregroundStyle(.secondary)
-                } else {
-                    Text("合盖睡眠正常")
-                        .font(.headline)
-                    Text(controller.passwordlessReady == true
-                         ? "选择时长后开始。"
-                         : "选择时长后开始；首次使用需先启用免密码模式。")
-                        .foregroundStyle(.secondary)
+            switch customUnit {
+            case .minutes:
+                guard let mins = Double(customMinutes.trimmingCharacters(in: .whitespaces)),
+                      mins >= 1, mins <= 1_440 else {
+                    return nil
                 }
+                return mins * 60
+            case .hours:
+                guard let hours = Double(customHours.trimmingCharacters(in: .whitespaces)),
+                      hours > 0, hours <= 24 else {
+                    return nil
+                }
+                return hours * 60 * 60
             }
-            Spacer(minLength: 0)
         }
-        .padding(14)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private var selectedDurationLabel: String {
+        switch durationChoice {
+        case let .hours(hours):
+            return "\(Int(hours)) 小时"
+        case .custom:
+            switch customUnit {
+            case .minutes:
+                guard let mins = Double(customMinutes.trimmingCharacters(in: .whitespaces)),
+                      mins >= 1, mins <= 1_440 else {
+                    return "-- 分钟"
+                }
+                if mins.truncatingRemainder(dividingBy: 1) == 0 {
+                    return "\(Int(mins)) 分钟"
+                }
+                return String(format: "%.1f 分钟", mins)
+            case .hours:
+                guard let hours = Double(customHours.trimmingCharacters(in: .whitespaces)),
+                      hours > 0, hours <= 24 else {
+                    return "-- 小时"
+                }
+                if hours.truncatingRemainder(dividingBy: 1) == 0 {
+                    return "\(Int(hours)) 小时"
+                }
+                return String(format: "%.1f 小时", hours)
+            }
+        }
     }
 }
 
@@ -208,66 +427,133 @@ private enum DurationChoice: Hashable {
     case custom
 }
 
+private enum CustomUnit: Hashable {
+    case minutes
+    case hours
+}
+
+private enum AuthPolicy: String, CaseIterable, Hashable {
+    case touchIDCached
+    case none
+}
+
 @MainActor
 private final class SleepController: ObservableObject {
     @Published private(set) var isSleepDisabled = false
     @Published private(set) var endDate: Date?
+    @Published private(set) var totalDuration: TimeInterval = 7200
     @Published private(set) var isWorking = false
     @Published var errorMessage: String?
     @Published private(set) var passwordlessReady: Bool?
-    @Published private(set) var infoMessage: String?
+    @Published private(set) var authValidUntil: Date?
 
+    @Published var authPolicy: AuthPolicy {
+        didSet {
+            defaults.set(authPolicy.rawValue, forKey: authPolicyKey)
+        }
+    }
+
+    private static let authCacheWindow: TimeInterval = 12 * 60 * 60
     private let defaults = UserDefaults.standard
     private let endDateKey = "lidAwake.endDate"
+    private let totalDurationKey = "lidAwake.totalDuration"
+    private let authPolicyKey = "lidAwake.authPolicy"
+    private let authValidUntilKey = "lidAwake.authValidUntil"
     private var ticker: Timer?
 
     init() {
+        if let rawPolicy = defaults.string(forKey: authPolicyKey),
+           let savedPolicy = AuthPolicy(rawValue: rawPolicy) {
+            authPolicy = savedPolicy
+        } else {
+            authPolicy = .touchIDCached
+        }
         endDate = defaults.object(forKey: endDateKey) as? Date
+        let savedTotal = defaults.double(forKey: totalDurationKey)
+        if savedTotal > 0 {
+            totalDuration = savedTotal
+        }
+        authValidUntil = defaults.object(forKey: authValidUntilKey) as? Date
         startTicker()
     }
-
 
     var isActive: Bool {
         guard let endDate else { return false }
         return endDate > Date() && isSleepDisabled
     }
 
-    var remainingText: String {
-        guard let endDate else { return "0 分钟" }
+    var isAuthCacheValid: Bool {
+        guard let authValidUntil else { return false }
+        return authValidUntil > Date()
+    }
+
+    var requiresTouchIDNow: Bool {
+        authPolicy == .touchIDCached && !isAuthCacheValid && passwordlessReady != false
+    }
+
+    var progressFraction: CGFloat {
+        guard isActive, let endDate, totalDuration > 0 else {
+            return isSleepDisabled ? 1.0 : 0.0
+        }
+        let remaining = max(0, endDate.timeIntervalSinceNow)
+        return CGFloat(min(1.0, max(0.02, remaining / totalDuration)))
+    }
+
+    var countdownDigits: String {
+        guard let endDate else { return "00:00" }
         let seconds = max(0, Int(endDate.timeIntervalSinceNow.rounded(.up)))
         let hours = seconds / 3_600
         let minutes = (seconds % 3_600) / 60
-        let remainingSeconds = seconds % 60
-
+        let secs = seconds % 60
         if hours > 0 {
-            return "\(hours) 小时 \(minutes) 分钟"
+            return String(format: "%02d:%02d:%02d", hours, minutes, secs)
         }
-        if minutes > 0 {
-            return "\(minutes) 分钟"
-        }
-        return "\(remainingSeconds) 秒"
+        return String(format: "%02d:%02d", minutes, secs)
     }
 
     func start(for duration: TimeInterval?) {
         guard let duration else {
-            errorMessage = "请输入大于 0、且最多 24 小时的时长。"
+            errorMessage = "请输入 0.1 – 24 小时之间的时长"
             return
         }
 
         isWorking = true
         errorMessage = nil
-        infoMessage = nil
-        let newEndDate = Date().addingTimeInterval(duration)
 
         Task {
+            let seconds = max(1, Int(duration))
             do {
-                try await PrivilegedPowerControl.start(for: Int(duration))
+                let sudoReady = await CommandRunner.canRunPasswordlessSudo()
+                passwordlessReady = sudoReady
+
+                if !sudoReady {
+                    try await PasswordlessSetup.installAndStart(seconds: seconds)
+                    let validUntil = Date().addingTimeInterval(Self.authCacheWindow)
+                    authValidUntil = validUntil
+                    defaults.set(validUntil, forKey: authValidUntilKey)
+                    passwordlessReady = true
+                } else {
+                    if authPolicy == .touchIDCached && !isAuthCacheValid {
+                        try await BiometricAuthenticator.authenticate(reason: "开启合盖保持运行")
+                        let validUntil = Date().addingTimeInterval(Self.authCacheWindow)
+                        authValidUntil = validUntil
+                        defaults.set(validUntil, forKey: authValidUntilKey)
+                    }
+                    try await PrivilegedPowerControl.start(for: seconds)
+                }
+
+                let newEndDate = Date().addingTimeInterval(duration)
+                totalDuration = duration
                 endDate = newEndDate
+                defaults.set(duration, forKey: totalDurationKey)
                 defaults.set(newEndDate, forKey: endDateKey)
                 isSleepDisabled = true
-                passwordlessReady = true
             } catch {
-                errorMessage = errorText(for: error, action: "未能开启")
+                if let commandError = error as? CommandError, commandError.isCancelled {
+                    // 用户主动取消指纹验证时不显示红字错误
+                } else {
+                    errorMessage = errorText(for: error, action: "未能开启")
+                }
                 refreshPowerState(probe: false)
             }
             isWorking = false
@@ -277,17 +563,26 @@ private final class SleepController: ObservableObject {
     func stop() {
         isWorking = true
         errorMessage = nil
-        infoMessage = nil
 
         Task {
             do {
-                try await PrivilegedPowerControl.stop()
+                let sudoReady = await CommandRunner.canRunPasswordlessSudo()
+                if sudoReady {
+                    try await PrivilegedPowerControl.stop()
+                } else {
+                    try await PasswordlessSetup.installAndStop()
+                }
                 endDate = nil
                 defaults.removeObject(forKey: endDateKey)
+                defaults.removeObject(forKey: totalDurationKey)
                 isSleepDisabled = false
                 passwordlessReady = true
             } catch {
-                errorMessage = errorText(for: error, action: "未能恢复")
+                if let commandError = error as? CommandError, commandError.isCancelled {
+                    // 用户主动取消
+                } else {
+                    errorMessage = errorText(for: error, action: "未能恢复")
+                }
                 refreshPowerState(probe: false)
             }
             isWorking = false
@@ -303,12 +598,19 @@ private final class SleepController: ObservableObject {
                 if !isSleepDisabled {
                     endDate = nil
                     defaults.removeObject(forKey: endDateKey)
-                    if probe {
-                        await probePasswordless()
-                    }
+                    defaults.removeObject(forKey: totalDurationKey)
+                }
+
+                if let authValidUntil, authValidUntil <= Date() {
+                    self.authValidUntil = nil
+                    defaults.removeObject(forKey: authValidUntilKey)
+                }
+
+                if probe {
+                    passwordlessReady = await CommandRunner.canRunPasswordlessSudo()
                 }
             } catch {
-                errorMessage = "无法读取电源状态：\(error.localizedDescription)"
+                errorMessage = "无法读取电源状态"
             }
         }
     }
@@ -316,46 +618,29 @@ private final class SleepController: ObservableObject {
     func installPasswordless() {
         isWorking = true
         errorMessage = nil
-        infoMessage = nil
 
         Task {
             do {
                 try await PasswordlessSetup.install()
+                let validUntil = Date().addingTimeInterval(Self.authCacheWindow)
+                authValidUntil = validUntil
+                defaults.set(validUntil, forKey: authValidUntilKey)
+                passwordlessReady = await CommandRunner.canRunPasswordlessSudo()
             } catch {
-                let text = error.localizedDescription
-                if text == "已取消" {
-                    infoMessage = "已取消启用操作，系统设置未发生变更。"
+                if let commandError = error as? CommandError, commandError.isCancelled {
+                    // 已取消
                 } else {
-                    errorMessage = "启用失败：\(text)"
+                    errorMessage = "启用失败：\(error.localizedDescription)"
                 }
-                isWorking = false
-                return
             }
-            infoMessage = "免密码模式已启用，后续操作不再需要输入密码。"
             isWorking = false
-            await probePasswordless()
-        }
-    }
-
-    /// 在“系统合盖睡眠正常”的状态下，用一条无副作用的命令探测免密码模式是否已配置。
-    private func probePasswordless() async {
-        guard !isSleepDisabled, !isWorking, !isActive else { return }
-        do {
-            try await CommandRunner.runSudo(executable: "/usr/bin/pmset", arguments: ["-a", "disablesleep", "0"])
-            if !isSleepDisabled && !isWorking {
-                passwordlessReady = true
-            }
-        } catch {
-            if !isSleepDisabled && !isWorking {
-                passwordlessReady = false
-            }
         }
     }
 
     private func errorText(for error: Error, action: String) -> String {
         if let commandError = error as? CommandError, commandError.isPasswordRequired {
             passwordlessReady = false
-            return "\(action)：需要先启用免密码模式，请点击上方「一键启用」。"
+            return "\(action)：请先点击上方完成一次性授权"
         }
         return "\(action)：\(error.localizedDescription)"
     }
@@ -363,46 +648,107 @@ private final class SleepController: ObservableObject {
     private func startTicker() {
         ticker = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                guard let self, let endDate = self.endDate else { return }
-                if endDate <= Date() {
-                    self.refreshPowerState()
+                guard let self else { return }
+                if let authValidUntil = self.authValidUntil, authValidUntil <= Date() {
+                    self.authValidUntil = nil
+                    self.defaults.removeObject(forKey: self.authValidUntilKey)
+                }
+                if let endDate = self.endDate {
+                    if endDate <= Date() {
+                        self.refreshPowerState(probe: false)
+                    } else {
+                        self.objectWillChange.send()
+                    }
                 }
             }
         }
     }
 }
 
+private enum BiometricAuthenticator {
+    static func authenticate(reason: String) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            let context = LAContext()
+            context.localizedFallbackTitle = "使用密码"
+
+            var authError: NSError?
+            guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError) else {
+                let msg = authError?.localizedDescription ?? "当前设备无法发起系统身份验证。"
+                continuation.resume(throwing: CommandError(message: msg))
+                return
+            }
+
+            context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { success, error in
+                if success {
+                    continuation.resume()
+                    return
+                }
+                if let laError = error as? LAError {
+                    switch laError.code {
+                    case .userCancel, .appCancel, .systemCancel:
+                        continuation.resume(throwing: CommandError(message: "已取消", isCancelled: true))
+                        return
+                    default:
+                        break
+                    }
+                }
+                let msg = error?.localizedDescription ?? "身份验证未通过。"
+                continuation.resume(throwing: CommandError(message: msg))
+            }
+        }
+    }
+}
+
 private enum PrivilegedPowerControl {
-    private static let stateDirectory = FileManager.default
+    static let stateDirectory = FileManager.default
         .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("LidAwake", isDirectory: true)
-    private static var tokenURL: URL {
+    static var tokenURL: URL {
         stateDirectory.appendingPathComponent("timer-token")
     }
+    static var timerPIDURL: URL {
+        stateDirectory.appendingPathComponent("timer-pid")
+    }
 
-    static func start(for seconds: Int) async throws {
+    static func prepareToken() throws -> String {
+        cancelExistingTimer()
         try FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
         let token = UUID().uuidString.lowercased()
         try Data(token.utf8).write(to: tokenURL)
+        return token
+    }
+
+    static func cancelExistingTimer() {
+        try? FileManager.default.removeItem(at: tokenURL)
+        CommandRunner.terminateRecordedCaffeinate(pidPath: timerPIDURL.path)
+    }
+
+    static func start(for seconds: Int) async throws {
+        let token = try prepareToken()
 
         do {
             try await CommandRunner.runSudo(executable: "/usr/bin/pmset", arguments: ["-a", "disablesleep", "1"])
         } catch {
-            try? FileManager.default.removeItem(at: tokenURL)
+            cancelExistingTimer()
             throw error
         }
 
         do {
-            try CommandRunner.spawnTimer(seconds: seconds, token: token, tokenPath: tokenURL.path)
+            try CommandRunner.spawnTimer(
+                seconds: seconds,
+                token: token,
+                tokenPath: tokenURL.path,
+                pidPath: timerPIDURL.path
+            )
         } catch {
-            try? FileManager.default.removeItem(at: tokenURL)
+            cancelExistingTimer()
             try? await CommandRunner.runSudo(executable: "/usr/bin/pmset", arguments: ["-a", "disablesleep", "0"])
             throw error
         }
     }
 
     static func stop() async throws {
-        try? FileManager.default.removeItem(at: tokenURL)
+        cancelExistingTimer()
         try await CommandRunner.runSudo(executable: "/usr/bin/pmset", arguments: ["-a", "disablesleep", "0"])
     }
 }
@@ -412,9 +758,9 @@ private enum UpdatePrompt {
     static func show() {
         let alert = NSAlert()
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "未知"
-        alert.messageText = "检查更新"
-        alert.informativeText = "当前版本：\(version)。\n\n此应用目前是本地构建版本，尚未配置远程更新服务。获取新版本时，请使用最新构建的应用包替换当前应用。"
-        alert.addButton(withTitle: "知道了")
+        alert.messageText = "别睡 v\(version)"
+        alert.informativeText = "原生 macOS 合盖防休眠工具。\n支持 Touch ID 验证（12 小时免重复）、免验证直启及防空闲断网保护。"
+        alert.addButton(withTitle: "好")
         alert.runModal()
     }
 }
@@ -422,11 +768,13 @@ private enum UpdatePrompt {
 @MainActor
 private enum ExitPrompt {
     static func request(isProtectionActive: Bool) {
+        if !isProtectionActive {
+            NSApp.terminate(nil)
+            return
+        }
         let alert = NSAlert()
         alert.messageText = "退出“别睡”？"
-        alert.informativeText = isProtectionActive
-            ? "合盖防睡眠会继续生效，直到设定时间结束或你手动恢复合盖休眠。"
-            : "退出不会更改当前的合盖睡眠设置。"
+        alert.informativeText = "合盖保持运行仍会在后台继续计时，到期后自动恢复正常休眠。"
         alert.addButton(withTitle: "退出")
         alert.addButton(withTitle: "取消")
 
@@ -437,28 +785,64 @@ private enum ExitPrompt {
 }
 
 private enum PasswordlessSetup {
-    /// 一次性写入 /etc/sudoers.d/lidawake 白名单：
-    /// 仅允许当前用户免密执行 pmset -a disablesleep 1 / 0 这两条字面量命令。
-    static func install() async throws {
+    private static func sudoersInstallSnippet() throws -> String {
         let userName = NSUserName()
         guard userName.range(of: #"^[A-Za-z0-9._-]+$"#, options: .regularExpression) != nil else {
             throw CommandError(message: "当前用户名包含特殊字符，请在终端运行 Scripts/install-passwordless.zsh 完成配置。")
         }
-
         let rule = "\(userName) ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1, /usr/bin/pmset -a disablesleep 0"
-        let shellCommand = "T=$(/usr/bin/mktemp /tmp/lidawake-sudoers.XXXXXX); printf '%s\\n' '\(rule)' > $T && /usr/sbin/visudo -cf $T && /usr/bin/install -o root -g wheel -m 0440 $T /etc/sudoers.d/lidawake && /bin/rm -f $T"
+        return "T=$(/usr/bin/mktemp /tmp/lidawake-sudoers.XXXXXX); printf '%s\\n' '\(rule)' > $T && /usr/sbin/visudo -cf $T && /usr/bin/install -o root -g wheel -m 0440 $T /etc/sudoers.d/lidawake && /bin/rm -f $T"
+    }
 
+    static func install() async throws {
+        let shellCommand = try sudoersInstallSnippet()
+        try await runAdminShell(
+            shellCommand,
+            prompt: "“别睡”需要一次性写入电源管理白名单，后续即可使用 Touch ID 快速启停。"
+        )
+    }
+
+    static func installAndStart(seconds: Int) async throws {
+        let token = try PrivilegedPowerControl.prepareToken()
+        let shellCommand = try sudoersInstallSnippet() + " && /usr/bin/pmset -a disablesleep 1"
+        do {
+            try await runAdminShell(
+                shellCommand,
+                prompt: "“别睡”需要一次性启用授权并开始合盖保持运行（后续支持 Touch ID 免输密码）。"
+            )
+            try CommandRunner.spawnTimer(
+                seconds: seconds,
+                token: token,
+                tokenPath: PrivilegedPowerControl.tokenURL.path,
+                pidPath: PrivilegedPowerControl.timerPIDURL.path
+            )
+        } catch {
+            PrivilegedPowerControl.cancelExistingTimer()
+            throw error
+        }
+    }
+
+    static func installAndStop() async throws {
+        PrivilegedPowerControl.cancelExistingTimer()
+        let shellCommand = try sudoersInstallSnippet() + " && /usr/bin/pmset -a disablesleep 0"
+        try await runAdminShell(
+            shellCommand,
+            prompt: "“别睡”需要恢复合盖休眠并完成一次性授权。"
+        )
+    }
+
+    private static func runAdminShell(_ shellCommand: String, prompt: String) async throws {
         let escaped = shellCommand
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
-        let source = "do shell script \"\(escaped)\" with administrator privileges with prompt \"“别睡”需要一次性启用免密码模式（仅需输入一次管理员密码）。\""
+        let source = "do shell script \"\(escaped)\" with administrator privileges with prompt \"\(prompt)\""
 
         do {
             try await CommandRunner.runOSAScript(source)
         } catch {
             let text = error.localizedDescription
             if text.localizedCaseInsensitiveContains("user canceled") || text.contains("(-128)") {
-                throw CommandError(message: "已取消")
+                throw CommandError(message: "已取消", isCancelled: true)
             }
             throw error
         }
@@ -466,7 +850,42 @@ private enum PasswordlessSetup {
 }
 
 private enum CommandRunner {
-    /// 非交互式 sudo：依赖一次性配置的免密白名单（sudo -n），不会弹出密码提示。
+    static func canRunPasswordlessSudo() async -> Bool {
+        do {
+            try await runSudoCheck(arguments: ["/usr/bin/pmset", "-a", "disablesleep", "1"])
+            try await runSudoCheck(arguments: ["/usr/bin/pmset", "-a", "disablesleep", "0"])
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private static func runSudoCheck(arguments: [String]) async throws {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
+                process.arguments = ["-n", "-l"] + arguments
+                process.standardOutput = FileHandle.nullDevice
+                process.standardError = FileHandle.nullDevice
+
+                process.terminationHandler = { process in
+                    if process.terminationStatus == 0 {
+                        continuation.resume()
+                    } else {
+                        continuation.resume(throwing: CommandError(message: "sudoers not configured"))
+                    }
+                }
+
+                do {
+                    try process.run()
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
     static func runSudo(executable: String, arguments: [String]) async throws {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -501,10 +920,19 @@ private enum CommandRunner {
         }
     }
 
-    /// 启动用户态后台定时进程：到期且定时标识仍未被替换时，免密恢复合盖睡眠。
-    /// 以当前用户身份运行，应用退出后仍会继续计时。
-    static func spawnTimer(seconds: Int, token: String, tokenPath: String) throws {
-        let script = "/bin/sleep \(seconds); if [ \"$(/bin/cat \(shellQuote(tokenPath)) 2>/dev/null)\" = \(shellQuote(token)) ]; then /usr/bin/sudo -n /usr/bin/pmset -a disablesleep 0 && /bin/rm -f \(shellQuote(tokenPath)); fi"
+    static func spawnTimer(seconds: Int, token: String, tokenPath: String, pidPath: String) throws {
+        let qTokenPath = shellQuote(tokenPath)
+        let qToken = shellQuote(token)
+        let qPIDPath = shellQuote(pidPath)
+        let script = """
+        /usr/bin/caffeinate -i -s -t \(seconds) &
+        CAF_PID=$!
+        printf '%s\\n' "$CAF_PID" > \(qPIDPath)
+        wait "$CAF_PID" 2>/dev/null || true
+        if [ "$(/bin/cat \(qTokenPath) 2>/dev/null)" = \(qToken) ]; then
+            /usr/bin/sudo -n /usr/bin/pmset -a disablesleep 0 && /bin/rm -f \(qTokenPath) \(qPIDPath)
+        fi
+        """
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
@@ -513,6 +941,27 @@ private enum CommandRunner {
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         try process.run()
+    }
+
+    static func terminateRecordedCaffeinate(pidPath: String) {
+        let qPIDPath = shellQuote(pidPath)
+        let cleanupScript = """
+        if [ -f \(qPIDPath) ]; then
+            P="$(/bin/cat \(qPIDPath) 2>/dev/null)"
+            case "$(/bin/ps -p "$P" -o comm= 2>/dev/null)" in
+                *caffeinate*) /bin/kill -TERM "$P" 2>/dev/null || true ;;
+            esac
+            /bin/rm -f \(qPIDPath)
+        fi
+        """
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", cleanupScript]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try? process.run()
+        process.waitUntilExit()
     }
 
     static func runOSAScript(_ source: String) async throws {
@@ -590,6 +1039,7 @@ private enum CommandRunner {
 
 private struct CommandError: LocalizedError {
     let message: String
+    var isCancelled = false
 
     var isPasswordRequired: Bool {
         message.localizedCaseInsensitiveContains("password is required")

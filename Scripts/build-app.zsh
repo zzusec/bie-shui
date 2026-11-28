@@ -41,9 +41,9 @@ cat > "$app_dir/Contents/Info.plist" <<'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.3.0</string>
+    <string>1.5.1</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>5</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>NSHighResolutionCapable</key>
@@ -54,5 +54,13 @@ cat > "$app_dir/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
+# 对完整 .app 进行 ad-hoc 签名以绑定 Info.plist 与图标，使 Touch ID 弹窗正确显示“别睡”名称与图标
+/usr/bin/codesign --force --deep --sign - "$app_dir"
 /usr/bin/touch "$app_dir"
 printf 'Built: %s\n' "$app_dir"
+
+if [[ "${1:-}" == "--install" ]]; then
+  /usr/bin/ditto "$app_dir" "/Applications/别睡.app"
+  /usr/bin/xattr -cr "/Applications/别睡.app"
+  printf 'Installed: /Applications/别睡.app\n'
+fi
