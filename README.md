@@ -1,88 +1,59 @@
 # 别睡
 
-一个原生 macOS 小工具：让 MacBook 在合盖后继续运行指定时间，适合等待下载、脚本、编译或远程任务完成。
+原生 macOS 合盖防休眠工具：合盖后保持运行指定时长，到期自动恢复休眠。
 
 ![平台](https://img.shields.io/badge/platform-macOS%2014%2B-000000?logo=apple&logoColor=white)
 ![Swift](https://img.shields.io/badge/Swift-6.0%2B-F05138?logo=swift&logoColor=white)
 
-## 功能
+## 特性
 
-- 合盖后继续运行：通过 `pmset -a disablesleep 1` 临时阻止合盖睡眠。
-- **Touch ID 指纹验证与低频免打扰**：
-  - **Touch ID（12 小时免重复，默认）**：开启时使用系统原生 Touch ID（或 Apple Watch / 系统密码）验证，验证通过后 **12 小时内再次开启免重复验证**。
-  - **免验证直启**：一键切换后，开启与恢复全程 **0 次弹窗**。
-  - **恢复合盖休眠零验证**：无论是到期自动恢复还是手动点击“立即恢复合盖休眠”，均无需任何密码或指纹验证。
-- 预设时长：1、2、4、8 小时；自定义支持**分钟**（1–1440 分钟）与**小时**（最长 24 小时）自由切换。
-- 自动恢复：到期自动执行 `pmset -a disablesleep 0`，恢复原有合盖睡眠行为。
-- 状态与倒计时：极简无标题栏窗口与圆环进度表盘，直白提示「这段时间内合盖不会休眠 / 时间结束后合盖会自动恢复休眠」，支持 `1h / 2h / 4h / 8h / 自定` 胶囊切换，启动验证策略收纳于右上角齿轮菜单。
-- 窗口激活自动同步状态，未开启防休眠时退出零确认弹窗。
+- **定时防休眠**：通过 `pmset -a disablesleep 1` 阻止合盖睡眠，到期自动执行 `pmset -a disablesleep 0` 恢复。
+- **Touch ID 与免打扰**：
+  - **Touch ID（12h 免重复，默认）**：验证一次后 12 小时内免重复验证。
+  - **免验证**：开启与恢复全程零弹窗。
+  - **恢复零验证**：到期或点击「恢复休眠」无需验证。
+- **灵活时长**：预设 `1h / 2h / 4h / 8h`，自定义支持 `1–1440` 分钟或 `0.1–24` 小时。
+- **后台防断网与毫秒级休眠锁自愈**：同步持有 `caffeinate -i -m -s` 断言，通过 `/Library/Preferences` 文件事件监听与后台 1 秒巡检双重守护 `SleepDisabled 1`（防止 `AlDente` 等外部电源管理软件在合盖电池看门狗、唤醒或切换电源时将 `disablesleep` 重置为 `0`）；退出或重开窗口均通过 `timer-state.json` 自动恢复实时倒计时。
 
-## 使用前须知
+## 安全须知
 
 > [!WARNING]
-> 合盖持续运行会产生热量。请连接电源、将电脑放在通风且坚硬的表面上；**不要将合盖运行的电脑放进背包或密闭空间**。
+> 合盖运行会产生热量。请保持通风散热，**切勿将运行中的电脑放入背包或密闭空间**。
 
-- 首次在新设备上使用时，仅需**一次性**写入底层电源管理白名单（应用内点击「一键启用」或首次直接点击开始会自动引导完成，也可运行 `./Scripts/install-passwordless.zsh`）。
-- 底层白名单仅按字面量匹配以下两条命令，无法借此执行任何其他特权指令：
+- 首次使用仅需完成一次底层白名单授权（点击「完成首次授权」或运行 `./Scripts/install-passwordless.zsh`），仅放行以下两条字面量命令：
 
   ```text
   /usr/bin/pmset -a disablesleep 1
   /usr/bin/pmset -a disablesleep 0
   ```
 
-- 撤销底层白名单：`./Scripts/install-passwordless.zsh --uninstall`（或手动 `sudo rm /etc/sudoers.d/lidawake`）。
-- 若极端情况下需在终端手动恢复合盖睡眠：
-
-  ```zsh
-  sudo pmset -a disablesleep 0
-  ```
+- 撤销授权：`./Scripts/install-passwordless.zsh --uninstall`
+- 终端手动恢复休眠：`sudo pmset -a disablesleep 0`
 
 ## 构建与安装
 
-### 要求
-
-- macOS 14 或更高版本
-- Xcode，或已安装 Swift 工具链
-
-### 生成 `.app` 并安装到 `/Applications`
+环境要求：macOS 14+、Xcode 或 Swift 工具链。
 
 ```zsh
-cd bie-shui
-./Scripts/build-app.zsh --install
-```
-
-若仅构建不覆盖 `/Applications/别睡.app`：
-
-```zsh
-./Scripts/build-app.zsh
-```
-
-构建完成后的应用位于 `dist/别睡.app`（已包含完整 Bundle 签名，确保系统 Touch ID 弹窗正常识别应用名称与图标）。
-
-### 开发模式
-
-```zsh
-swift run
+./Scripts/build-app.zsh --install   # 构建签名并安装至 /Applications/别睡.app
+./Scripts/build-app.zsh             # 仅构建至 dist/别睡.app
+swift run                           # 开发调试运行
 ```
 
 ## 项目结构
 
 ```text
 Assets/                          应用图标资源
-Scripts/build-app.zsh            构建、签名并可选安装 macOS 应用
-Scripts/generate-icon.swift      生成图标 PNG 的辅助脚本
-Scripts/install-passwordless.zsh 一次性启用/移除底层 sudoers 白名单
-Sources/LidAwake/                SwiftUI 与 LocalAuthentication 应用源码
+Scripts/build-app.zsh            构建、签名与安装脚本
+Scripts/generate-icon.swift      图标生成脚本
+Scripts/install-passwordless.zsh 启用或移除 sudoers 白名单
+Sources/LidAwake/                SwiftUI 与 LocalAuthentication 源码
 Package.swift                    Swift Package 配置
 ```
 
 ## 工作原理
 
-1. 应用通过只读命令 `sudo -n -l` 检测 `/etc/sudoers.d/lidawake` 白名单是否就绪，探测过程无任何电源写入副作用。
-2. 在默认“Touch ID（12h 免重复）”模式下，应用通过 `LocalAuthentication`（`LAContext`）拉起原生 Touch ID 验证，成功后缓存 12 小时有效期，并调用 `sudo -n /usr/bin/pmset -a disablesleep 1` 暂停合盖睡眠。
-3. 同时在用户态启动 `/usr/bin/caffeinate -i -s -t <秒数>` 后台防休眠定时进程（同步持有 `PreventUserIdleSystemSleep` 与 `PreventSystemSleep` 断言，防止电池供电合盖后因系统空闲休眠导致后台网络或代理断开），并在 `~/Library/Application Support/LidAwake/` 记录定时标识与进程 PID；应用退出后仍继续生效。
-4. 到期或手动点击“立即恢复合盖休眠”时，无需再次验证，立即回收后台 `caffeinate` 进程并恢复 `pmset -a disablesleep 0`。
-
-## 许可证
-
-暂未指定许可证。若你准备公开复用或接受贡献，建议在发布前补充适合的 `LICENSE` 文件。
+1. 通过只读命令 `sudo -n -l` 检测 `/etc/sudoers.d/lidawake` 白名单状态。
+2. 按需通过 `LocalAuthentication` 完成 Touch ID 验证（缓存 12 小时），执行 `sudo -n /usr/bin/pmset -a disablesleep 1`。
+3. 启动 `/usr/bin/caffeinate -i -m -s -t <秒数>` 与后台自愈守护进程，于 `~/Library/Application Support/LidAwake/` 记录 `timer-state.json`、令牌与精确校验的进程状态，倒计时期间通过文件系统事件监听与 1 秒守护循环实时重申 `disablesleep 1`。
+4. 到期或手动点击「恢复休眠」时，终止 `caffeinate` 并执行 `pmset -a disablesleep 0`。
